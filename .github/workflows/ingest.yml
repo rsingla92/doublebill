@@ -27,6 +27,8 @@ concurrency:
 jobs:
   clock:
     runs-on: ubuntu-latest
+    permissions:
+      actions: write # only for the keep-alive step
     outputs:
       run: ${{ steps.check.outputs.run }}
     env:
@@ -52,6 +54,15 @@ jobs:
             *) echo "Skipping: cron '$SCHEDULE' is $local_hour:00 in Vancouver, not one of $LOCAL_HOURS."
                echo "run=false" >> "$GITHUB_OUTPUT" ;;
           esac
+      - name: Keep the schedule alive
+        # GitHub disables scheduled workflows after 60 days without repository
+        # activity, and the ingest's own runs do not count. Re-enabling the
+        # (already enabled) workflow resets that clock. Never blocks the ingest.
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/ingest.yml/enable"
 
   ingest:
     needs: clock
