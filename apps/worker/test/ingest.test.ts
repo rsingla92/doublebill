@@ -72,6 +72,19 @@ describe("ingestVenue", () => {
     expect(repository.finishRun).toHaveBeenCalledWith("run-1", expect.objectContaining({ status: "partial", errorCount: 1, errorSummary: 'bad "Tony": boom' }));
   });
 
+  it("merges what it could read but fails the venue when some listings were unreadable", async () => {
+    const { dependencies, repository } = harness();
+    const unreadable = 'https://viff.org/whats-on/x/ "X" Sun Jul 18 11:00 am: Unable to parse America/Vancouver date/time: Sun Jul 18 11:00 am';
+    const report = await ingestVenue("rio-theatre", dependencies, { now, extractors: { "rio-theatre": async () => ({ ...batch([showtime("a"), showtime("b")]), errors: [unreadable] }) } });
+
+    expect(report).toMatchObject({ status: "failed", fetched: 2, matched: 2, errors: [unreadable], warnings: [] });
+    expect(repository.merge).toHaveBeenCalledTimes(2);
+    // An extraction that dropped listings cannot say what disappeared.
+    expect(repository.deactivateUnseenShowtimes).not.toHaveBeenCalled();
+    expect(repository.finishRun).toHaveBeenCalledWith("run-1", expect.objectContaining({ status: "failed", fetchedCount: 2, upsertedCount: 2, errorCount: 1, errorSummary: unreadable }));
+    expect(isUnhealthy(report)).toBe(true);
+  });
+
   it("marks the run failed when extraction throws", async () => {
     const { dependencies, repository } = harness();
     const report = await ingestVenue("rio-theatre", dependencies, { now, extractors: { "rio-theatre": async () => { throw new Error("offline"); } } });

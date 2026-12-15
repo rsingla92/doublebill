@@ -37,6 +37,19 @@ describe("parseDateTime", () => {
     expect(parseDateTime("Sep 22 7:00 pm", ["LLL d h:mm a"], { reference: reference("2026-09-21") }).year).toBe(2026);
   });
 
+  it("reaches most of a year ahead for a listing put on sale early", () => {
+    // VIFF listed this in December: July 18 is a Sunday in 2027, 215 days ahead.
+    expect(parseDateTime("Sun Jul 18 11:00 am", ["ccc LLL d h:mm a"], { reference: reference("2026-12-15") }).toISO()).toBe(local("2027-07-18T11:00"));
+    // A misprinted weekday that only fits the same date a year on is still rejected.
+    expect(() => parseDateTime("Fri Sep 24 1:00 pm", ["ccc LLL d h:mm a"], { reference: reference("2026-09-25") })).toThrow(/Unable to parse/);
+  });
+
+  it("reaches further ahead when the caller asks", () => {
+    // December 19 is a Sunday in 2027, 369 days ahead.
+    expect(() => parseDateTime("Sun Dec 19 11:00 am", ["ccc LLL d h:mm a"], { reference: reference("2026-12-15") })).toThrow(/Unable to parse/);
+    expect(parseDateTime("Sun Dec 19 11:00 am", ["ccc LLL d h:mm a"], { reference: reference("2026-12-15"), maxDaysAhead: 400 }).toISO()).toBe(local("2027-12-19T11:00"));
+  });
+
   it("keeps a year that the format parses explicitly", () => {
     expect(parseDateTime("March 1 2027 7:00 pm", ["LLLL d yyyy h:mm a"], { reference: reference("2026-09-15") }).year).toBe(2027);
   });

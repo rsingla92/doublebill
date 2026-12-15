@@ -1,65 +1,80 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { extractModerne, monthsInRange, parseModerneCalendar } from "../src/extractors/moderne.js";
+import { extractModerne, parseModerneDay, parseModerneScheduleDays } from "../src/extractors/moderne.js";
 
-const fixture = readFileSync(new URL("./fixtures/moderne-horaire.html", import.meta.url), "utf8");
+const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
 describe("Cinéma Moderne", () => {
-  it("reads each calendar card with its Montreal time, version, year and ticket link", () => {
-    const { showtimes, warnings } = parseModerneCalendar(fixture);
+  it("reads the days the schedule strip offers, leaving out the empty ones", () => {
+    expect(parseModerneScheduleDays(fixture("moderne-schedule.html"))).toEqual(["2026-12-15", "2026-12-17", "2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22"]);
+  });
+
+  it("reads each screening of a day with its Montreal time, version, year and ticket link", () => {
+    const { showtimes, warnings } = parseModerneDay(fixture("moderne-day.html"), "2026-12-20");
     expect(warnings).toEqual([]);
-    expect(showtimes).toHaveLength(6);
+    expect(showtimes.map((showtime) => showtime.startsAt)).toEqual([
+      "2026-12-20T10:00:00-05:00", "2026-12-20T12:15:00-05:00", "2026-12-20T14:15:00-05:00",
+      "2026-12-20T17:00:00-05:00", "2026-12-20T19:30:00-05:00", "2026-12-20T21:30:00-05:00",
+    ]);
     expect(showtimes[0]).toMatchObject({
       venueSlug: "cinema-moderne",
-      sourceUid: "the-good-the-bad-and-the-ugly-60e-anniversaire:2026-10-06T20:00",
-      rawTitle: "The Good, The Bad and The Ugly: 60e anniversaire",
-      startsAt: "2026-10-06T20:00:00-04:00",
-      detailUrl: "https://www.cinemamoderne.com/films/details/the-good-the-bad-and-the-ugly-60e-anniversaire/",
-      ticketUrl: "https://cinemamoderne.ticketacces.net/fr/organisation/representations/index.cfm?EvenementID=21189",
-      releaseYear: 1966,
-      tags: ["VASTF", "Restauration 4K"],
+      sourceUid: "the-history-of-concrete:2026-12-20T10:00",
+      rawTitle: "The History of Concrete",
+      detailUrl: "https://cinemamoderne.com/films/the-history-of-concrete/",
+      ticketUrl: "https://cinemamoderne.ticketacces.net/fr/organisation/achat/index.cfm?RepresentationID=46306",
+      releaseYear: 2026,
+      tags: ["VOA"],
+      sourcePayload: expect.objectContaining({ representationId: "46306", director: "John Wilson" }),
     });
-    const qa = showtimes.find((showtime) => showtime.startsAt === "2026-10-07T20:15:00-04:00");
-    expect(qa).toMatchObject({ rawTitle: "La meilleure façon, c’est par accident", tags: ["VOSTA", "Q&A"], releaseYear: 2026 });
-    expect(showtimes.find((showtime) => showtime.rawTitle.startsWith("Cinema Paradiso"))).toMatchObject({ tags: ["VOSTA"], releaseYear: 1988 });
+    expect(showtimes.find((showtime) => showtime.rawTitle === "C.R.A.Z.Y.")).toMatchObject({ tags: ["VOSTA", "Ciné-tricot"], releaseYear: 2005 });
+    expect(showtimes.at(-1)).toMatchObject({ rawTitle: "Ken Russell’s The Devils", releaseYear: 1971 });
   });
 
-  it("reads a single-digit morning hour and can drop days before the crawl", () => {
-    const html = `<div class="cm-Cal"><div class="cm-Cal__day" data-day="2026-10-04"><div class="cm-Cal__day__event"><div class="cm-Cal__day__event__title"><a href="https://www.cinemamoderne.com/films/details/le-petit-prince-petits-modernes/"><span class="cm-Fat">9:30</span></a></div><div class="cm-Card__title">Le petit prince – Petits Modernes <span class="cm-Card__subtitles">(VOF)</span></div></div></div></div>`;
-    expect(parseModerneCalendar(html).showtimes[0]).toMatchObject({ startsAt: "2026-10-04T09:30:00-04:00", tags: ["VOF"] });
-    expect(parseModerneCalendar(html).showtimes[0]?.ticketUrl).toBeUndefined();
-    expect(parseModerneCalendar(html, undefined, "2026-10-05").showtimes).toEqual([]);
-  });
-
-  it("lists the months a range touches", () => {
-    expect(monthsInRange({ start: new Date("2026-09-25T12:00:00Z"), end: new Date("2026-11-24T12:00:00Z") })).toEqual([[2026, 9], [2026, 10], [2026, 11]]);
-    // 23:30 Toronto time on December 31 is already January in UTC; the venue's own calendar decides.
-    expect(monthsInRange({ start: new Date("2027-01-01T04:30:00Z"), end: new Date("2027-01-01T04:30:00Z") })).toEqual([[2026, 12]]);
+  it("reads a morning hour, an hour without minutes, and a day with nothing on", () => {
+    const day = (time: string) => `<div class="schedule__result"><div class="schedule__result-rep"><span class="schedule__result-time">${time}</span><span class="schedule__result-format">(VOF + Q&amp;A)</span></div><a href="https://cinemamoderne.com/films/le-petit-prince/" class="schedule__result-title">Le petit prince</a></div>`;
+    expect(parseModerneDay(day("Samedi 19 décembre, 9h30"), "2026-12-19").showtimes[0]).toMatchObject({ startsAt: "2026-12-19T09:30:00-05:00", tags: ["VOF", "Q&A"] });
+    expect(parseModerneDay(day("Samedi 19 décembre, 9h30"), "2026-12-19").showtimes[0]?.ticketUrl).toBeUndefined();
+    expect(parseModerneDay(day("Samedi 19 décembre, 20h"), "2026-12-19").showtimes[0]?.startsAt).toBe("2026-12-19T20:00:00-05:00");
+    expect(parseModerneDay(day("Samedi 19 décembre"), "2026-12-19").warnings).toEqual([expect.stringMatching(/unreadable time/)]);
+    expect(parseModerneDay('<p class="no-results">Aucune représentation.</p>', "2026-12-16")).toEqual({ showtimes: [], warnings: [] });
   });
 
   describe("extractModerne", () => {
     afterEach(() => vi.unstubAllGlobals());
 
-    it("fetches one page per month, drops duplicates from overlapping edges and warns about a month it cannot read", async () => {
-      const requested: string[] = [];
-      vi.stubGlobal("fetch", vi.fn(async (input: URL | string) => {
+    it("reads the strip of days, then asks for each day inside the range, and warns about a day it cannot read", async () => {
+      const posted: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (input: URL | string, init?: RequestInit) => {
         const url = String(input);
-        requested.push(url);
-        return url.includes("/2026/11/") ? new Response("gone", { status: 404 }) : new Response(fixture);
+        if (url === "https://cinemamoderne.com/horaire/") return new Response(fixture("moderne-schedule.html"));
+        expect(url).toBe("https://cinemamoderne.com/wp-admin/admin-ajax.php");
+        expect(init?.method).toBe("POST");
+        const form = new URLSearchParams(String(init?.body));
+        expect(form.get("action")).toBe("filter_schedule");
+        const day = form.get("day")!;
+        posted.push(day);
+        if (day === "2026-12-21") return new Response("gone", { status: 404 });
+        return new Response(day === "2026-12-20" ? fixture("moderne-day.html") : '<p class="no-results">Aucune représentation.</p>');
       }));
       const filmPages: string[] = [];
-      const batch = await extractModerne({ start: new Date("2026-09-25T12:00:00Z"), end: new Date("2026-11-24T12:00:00Z") }, {
+      // 2026-12-17 to 2026-12-21 in Montreal.
+      const batch = await extractModerne({ start: new Date("2026-12-17T15:00:00Z"), end: new Date("2026-12-21T15:00:00Z") }, {
         fetchPage: async (url) => {
           filmPages.push(url.toString());
           return `<html><head><meta property="og:image" content="/img/${url.pathname.split("/").filter(Boolean).at(-1)}.jpg"><meta property="og:description" content="The film's own page describes it in a sentence long enough to keep."></head><body></body></html>`;
         },
       });
-      expect(requested).toEqual(["https://www.cinemamoderne.com/horaire/2026/09/", "https://www.cinemamoderne.com/horaire/2026/10/", "https://www.cinemamoderne.com/horaire/2026/11/"]);
+      expect(posted).toEqual(["2026-12-17", "2026-12-19", "2026-12-20", "2026-12-21"]);
       expect(batch.showtimes).toHaveLength(6);
-      expect(batch.warnings).toEqual([expect.stringMatching(/2026\/11\/: GET .* failed with 404/)]);
-      // Each film's page is read once, for its still and blurb; the card already had the year.
+      expect(batch.warnings).toEqual([expect.stringMatching(/^2026-12-21: POST .* failed with 404/)]);
+      // Each film's page is read once, for its still and blurb; the schedule already had the year.
       expect(filmPages.length).toBe(new Set(batch.showtimes.map((showtime) => showtime.detailUrl)).size);
-      expect(batch.showtimes.every((showtime) => showtime.imageUrl?.startsWith("https://www.cinemamoderne.com/img/") && showtime.synopsis?.startsWith("The film's own page"))).toBe(true);
+      expect(batch.showtimes.every((showtime) => showtime.imageUrl?.startsWith("https://cinemamoderne.com/img/") && showtime.synopsis?.startsWith("The film's own page"))).toBe(true);
+    });
+
+    it("fails when the strip of days cannot be read", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("gone", { status: 404 })));
+      await expect(extractModerne({ start: new Date("2026-12-17T15:00:00Z"), end: new Date("2026-12-21T15:00:00Z") })).rejects.toThrow(/GET https:\/\/cinemamoderne.com\/horaire\/ failed with 404/);
     });
   });
 });

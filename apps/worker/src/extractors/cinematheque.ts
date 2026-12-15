@@ -7,10 +7,11 @@ import { absoluteUrl, cleanText, detailFields, iso, mapWithConcurrency, parseDat
 const BASE = "https://thecinematheque.ca";
 
 /**
- * Screening dates on a film page carry a month, day and weekday but no year. The
- * year is inferred relative to `reference` (the crawl time) and the weekday token
- * settles the December-to-January boundary; the programme year in the page URL
- * is deliberately not used because a page can list screenings in the next year.
+ * Screening dates on a film page carry a month, day and weekday, and a year only
+ * when the screening falls in a later year than the crawl ("January 2, 2027"). A
+ * missing year is inferred relative to `reference` (the crawl time) and the weekday
+ * token settles the December-to-January boundary; the programme year in the page
+ * URL is deliberately not used because a page can list screenings in the next year.
  */
 /** The year the film page prints; kept under its old name for the tests and the index. */
 export const parseFilmYear = printedYear;
@@ -61,12 +62,12 @@ function parseScreeningDate(weekday: string, monthDay: string, clock: string, re
   const value = `${monthDay} ${clock}`;
   if (weekday) {
     try {
-      return parseDateTime(`${weekday} ${value}`, ["cccc LLLL d h:mm a", "cccc LLL d h:mm a"], { reference });
+      return parseDateTime(`${weekday} ${value}`, ["cccc LLLL d h:mm a", "cccc LLL d h:mm a", "cccc LLLL d, yyyy h:mm a", "cccc LLL d, yyyy h:mm a"], { reference });
     } catch {
       // A weekday that matches no nearby year is a site typo; fall back to the date alone.
     }
   }
-  return parseDateTime(value, ["LLLL d h:mm a", "LLL d h:mm a"], { reference });
+  return parseDateTime(value, ["LLLL d h:mm a", "LLL d h:mm a", "LLLL d, yyyy h:mm a", "LLL d, yyyy h:mm a"], { reference });
 }
 
 export function parseCinemathequeFilmLinks(html: string): string[] {

@@ -52,5 +52,21 @@ describe("Paradise Theatre", () => {
       expect(batch.showtimes.map((showtime) => showtime.sourceUid)).toEqual(["669249"]);
       expect(batch.warnings).toEqual([]);
     });
+
+    it("passes over a later month the venue has not published, but not the current one", async () => {
+      const respond = (missing: string) => vi.fn(async (input: URL | string) => {
+        const url = String(input);
+        if (url.includes(`/calendar-view/${missing}`)) return new Response("not found", { status: 404 });
+        if (url.includes("/calendar-view/")) return new Response(fixture("paradise-calendar.html"));
+        return new Response(fixture("paradise-movie.html"));
+      });
+      const range = { start: new Date("2026-09-25T12:00:00Z"), end: new Date("2026-10-03T12:00:00Z") };
+
+      vi.stubGlobal("fetch", respond("2026-10"));
+      expect((await extractParadise(range)).warnings).toEqual([]);
+
+      vi.stubGlobal("fetch", respond("2026-09"));
+      expect((await extractParadise(range)).warnings).toEqual([expect.stringMatching(/calendar-view\/2026-09: GET .* failed with 404/)]);
+    });
   });
 });

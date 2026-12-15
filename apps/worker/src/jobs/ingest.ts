@@ -89,9 +89,11 @@ export async function ingestVenue(venueSlug: VenueSlug, dependencies: IngestDepe
       }
       return report;
     }
+    const extractionErrors = batch.errors ?? [];
     report.fetched = batch.showtimes.length;
     report.warnings.push(...batch.warnings);
-    log(`${venueSlug}: extracted ${batch.showtimes.length} showtimes (${batch.warnings.length} warnings)`);
+    report.errors.push(...extractionErrors);
+    log(`${venueSlug}: extracted ${batch.showtimes.length} showtimes (${batch.warnings.length} warnings, ${extractionErrors.length} unreadable listings)`);
 
     for (const item of batch.showtimes) {
       try {
@@ -104,8 +106,8 @@ export async function ingestVenue(venueSlug: VenueSlug, dependencies: IngestDepe
     }
 
     // Every extracted item was seen, whether or not it merged cleanly. Only a complete
-    // extraction (no warnings, at least one item) is trusted to say what disappeared.
-    if (batch.warnings.length === 0 && batch.showtimes.length > 0) {
+    // extraction (no warnings or unreadable listings, at least one item) is trusted to say what disappeared.
+    if (batch.warnings.length === 0 && extractionErrors.length === 0 && batch.showtimes.length > 0) {
       const result = await dependencies.repository.deactivateUnseenShowtimes(theatreId, batch.showtimes.map((item) => item.sourceUid), range.end);
       report.deactivated = result.deactivated;
       if (result.skipped) {
@@ -116,7 +118,8 @@ export async function ingestVenue(venueSlug: VenueSlug, dependencies: IngestDepe
       log(`${venueSlug}: skipped reconciliation because the extraction was incomplete`);
     }
 
-    report.status = report.errors.length > 0 || report.warnings.length > 0 ? "partial" : "succeeded";
+    // An unreadable listing fails the venue even though the rest of its schedule was merged.
+    report.status = extractionErrors.length > 0 ? "failed" : report.errors.length > 0 || report.warnings.length > 0 ? "partial" : "succeeded";
     return report;
   } catch (error) {
     report.errors.push(describe(error));

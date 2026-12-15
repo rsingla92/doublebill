@@ -31,7 +31,7 @@ export { extractDuMusee } from "./du-musee.js";
 export { agileEventId, cleanAgileUrl, isAgileTicketLink } from "./agile.js";
 export { extractRevue, parseRevueCalendar, parseRevueFilmPage, revueShowtime } from "./revue.js";
 export { extractFox, parseFoxMoviePage, parseFoxPosts } from "./fox.js";
-export { extractModerne, parseModerneCalendar, monthsInRange } from "./moderne.js";
+export { extractModerne, parseModerneDay, parseModerneScheduleDays } from "./moderne.js";
 export { extractPublic, parsePublicSchedule } from "./public.js";
 export { extractOmniWeb, parseOmniWebDay, readMovieData, omniWebTicketUrl, CINEMATHEQUE_QUEBECOISE, CARLTON_CINEMA, type OmniWebVenue } from "./omniweb.js";
 export { extractCinemathequeQuebecoise } from "./cinematheque-quebecoise.js";
