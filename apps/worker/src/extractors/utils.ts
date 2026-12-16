@@ -6,8 +6,21 @@ export const VANCOUVER_TZ = "America/Vancouver";
 /** Toronto and Montreal share the Eastern zone. */
 export const TORONTO_TZ = "America/Toronto";
 
-/** A listing is never this far from the crawl date; a weekday that only fits a year away is a typo. */
-const MAX_DISTANCE_DAYS = 200;
+/**
+ * How far from the crawl date a listing may fall. Venues put some screenings on sale
+ * most of a year ahead (VIFF listed a July screening in December), so the forward
+ * reach is about eleven months. It stops short of a full year because a misprinted
+ * weekday ("Friday September 24" on a Thursday) fits the same date a year later, and
+ * that must be rejected so the caller falls back to the date alone. Backward the
+ * reach stays short for the same reason.
+ */
+const MAX_DAYS_AHEAD = 330;
+const MAX_DAYS_BEHIND = 200;
+
+function withinReach(parsed: DateTime, reference: DateTime, maxDaysAhead = MAX_DAYS_AHEAD): boolean {
+  const days = parsed.diff(reference, "days").days;
+  return days <= maxDaysAhead && days >= -MAX_DAYS_BEHIND;
+}
 
 export function cleanText(value: string | undefined): string {
   return (value ?? "").replace(/\s+/g, " ").trim();
@@ -41,13 +54,20 @@ function formatHasYear(format: string): boolean {
  * - Formats that already contain a year token are parsed verbatim.
  * - Otherwise the year is inferred relative to `reference` (or fixed with `year`).
  *   Candidate years are validated by Luxon, so a weekday token such as "Sat"
- *   rejects years where the weekday does not line up, and a candidate that only
- *   fits far from the reference is rejected too so the caller can fall back.
+ *   rejects years where the weekday does not line up, and a candidate out of reach
+ *   of the reference (see MAX_DAYS_AHEAD) is rejected too so the caller can fall back.
  */
 export function parseDateTime(
   value: string,
   formats: string[],
-  options: { year?: number; reference?: DateTime; zone?: string; locale?: string } = {},
+  options: {
+    year?: number;
+    reference?: DateTime;
+    zone?: string;
+    locale?: string;
+    /** A longer forward reach than MAX_DAYS_AHEAD, for a venue whose listings are reliable that far out. */
+    maxDaysAhead?: number;
+  } = {},
 ): DateTime {
   const zone = options.zone ?? VANCOUVER_TZ;
   const parseOptions = { zone, locale: options.locale ?? "en-CA" };
@@ -66,7 +86,7 @@ export function parseDateTime(
     const valid = candidateYears
       .map((year) => DateTime.fromFormat(`${value} ${year}`, `${format} yyyy`, parseOptions))
       .filter((parsed) => parsed.isValid)
-      .filter((parsed) => options.year !== undefined || Math.abs(parsed.diff(reference, "days").days) <= MAX_DISTANCE_DAYS)
+      .filter((parsed) => options.year !== undefined || withinReach(parsed, reference, options.maxDaysAhead))
       .sort((a, b) => Math.abs(a.diff(reference, "days").days) - Math.abs(b.diff(reference, "days").days));
     if (valid.length === 0) continue;
 

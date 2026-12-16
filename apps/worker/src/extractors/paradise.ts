@@ -2,7 +2,7 @@ import { load } from "cheerio";
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { extractedShowtimeSchema, type DateRange, type ExtractionBatch, type ExtractedShowtime } from "../contracts.js";
-import { fetchText } from "../http.js";
+import { fetchText, HttpError } from "../http.js";
 import { cleanText, detailFields, iso, mapWithConcurrency, readPageDetails, TORONTO_TZ, usableDescription, usableImage } from "./utils.js";
 
 const BASE = "https://paradiseonbloor.com";
@@ -125,11 +125,13 @@ function monthsInRange(range: DateRange): string[] {
 export async function extractParadise(range: DateRange): Promise<ExtractionBatch> {
   const warnings: string[] = [];
   const filmUrls = new Set<string>();
-  for (const month of monthsInRange(range)) {
+  for (const [index, month] of monthsInRange(range).entries()) {
     const url = new URL(`/calendar-view/${month}`, BASE);
     try {
       parseParadiseCalendar(await fetchText(url), url.toString()).filmUrls.forEach((film) => filmUrls.add(film));
     } catch (error) {
+      // A later month's calendar does not exist until the venue publishes it; only the current month must answer.
+      if (index > 0 && error instanceof HttpError && error.status === 404) continue;
       warnings.push(`${url}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }

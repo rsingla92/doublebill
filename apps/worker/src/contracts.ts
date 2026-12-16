@@ -47,6 +47,11 @@ export interface ExtractionBatch {
   fetchedAt: string;
   showtimes: ExtractedShowtime[];
   warnings: string[];
+  /**
+   * Listings the extractor could not read. The showtimes it did read are still merged,
+   * but the venue's run fails so a broken listing is never mistaken for a quiet one.
+   */
+  errors?: string[];
 }
 
 export interface DateRange {

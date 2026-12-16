@@ -5,8 +5,17 @@ import { fetchText } from "../http.js";
 import { absoluteUrl, cleanText, iso, longestParagraph, parseDateTime, printedYear, usableImage, VANCOUVER_TZ } from "./utils.js";
 
 const BASE = "https://viff.org";
+/**
+ * VIFF puts whole series on sale a year ahead (a monthly matinee listed through the
+ * following December), and every listing prints its weekday, which pins the year.
+ */
+const MAX_DAYS_AHEAD = 400;
 
-export function parseViffPage(html: string, pageUrl = `${BASE}/whats-on/`, reference?: DateTime): ExtractedShowtime[] {
+/**
+ * Read every listing on a What's On page. A listing that cannot be read throws, unless
+ * `errors` is given: then it is recorded there and the rest of the page is still read.
+ */
+export function parseViffPage(html: string, pageUrl = `${BASE}/whats-on/`, reference?: DateTime, errors?: string[]): ExtractedShowtime[] {
   const $ = load(html);
   const output: ExtractedShowtime[] = [];
 
@@ -30,34 +39,39 @@ export function parseViffPage(html: string, pageUrl = `${BASE}/whats-on/`, refer
       const time = cleanText(instance.find(".c-event-instance__time").text());
       if (!date || !time) return;
 
-      const startsAt = parseDateTime(`${date} ${time}`, ["ccc LLL d h:mm a", "LLL d h:mm a"], { reference: now });
-      const ticketHref = instance.find("a.c-event-instance__btn[href*='/book/']").attr("href");
-      const statusText = cleanText(instance.find(".c-event-instance__booking-message,.c-event-instance__btn").text()).toLowerCase();
-      const status = statusText.includes("sold out") || statusText.includes("standby") ? "sold_out" : "scheduled";
-      const tags = instance.find(".c-event-instance__access .access span")
-        .map((___, element) => cleanText($(element).text()))
-        .get()
-        .filter(Boolean);
+      try {
+        const startsAt = parseDateTime(`${date} ${time}`, ["ccc LLL d h:mm a", "LLL d h:mm a"], { reference: now, maxDaysAhead: MAX_DAYS_AHEAD });
+        const ticketHref = instance.find("a.c-event-instance__btn[href*='/book/']").attr("href");
+        const statusText = cleanText(instance.find(".c-event-instance__booking-message,.c-event-instance__btn").text()).toLowerCase();
+        const status = statusText.includes("sold out") || statusText.includes("standby") ? "sold_out" : "scheduled";
+        const tags = instance.find(".c-event-instance__access .access span")
+          .map((___, element) => cleanText($(element).text()))
+          .get()
+          .filter(Boolean);
 
-      output.push(extractedShowtimeSchema.parse({
-        venueSlug: "viff-centre",
-        sourceUid: instanceId ?? ticketHref?.match(/\/book\/([^/?#]+)/)?.[1] ?? `${new URL(detailUrl).pathname}:${startsAt.toISO()}`,
-        rawTitle,
-        startsAt: iso(startsAt),
-        ...(releaseYear ? { releaseYear } : {}),
-        ...(imageUrl ? { imageUrl } : {}),
-        ...(synopsis ? { synopsis } : {}),
-        detailUrl,
-        ...(ticketHref ? { ticketUrl: absoluteUrl(ticketHref, pageUrl) } : {}),
-        status,
-        tags,
-        sourcePayload: {
-          eventId: instance.find("[data-eventid]").first().attr("data-eventid"),
-          instanceId,
-          venue: cleanText(instance.find(".c-event-instance__venue").text()),
-          statusText,
-        },
-      }));
+        output.push(extractedShowtimeSchema.parse({
+          venueSlug: "viff-centre",
+          sourceUid: instanceId ?? ticketHref?.match(/\/book\/([^/?#]+)/)?.[1] ?? `${new URL(detailUrl).pathname}:${startsAt.toISO()}`,
+          rawTitle,
+          startsAt: iso(startsAt),
+          ...(releaseYear ? { releaseYear } : {}),
+          ...(imageUrl ? { imageUrl } : {}),
+          ...(synopsis ? { synopsis } : {}),
+          detailUrl,
+          ...(ticketHref ? { ticketUrl: absoluteUrl(ticketHref, pageUrl) } : {}),
+          status,
+          tags,
+          sourcePayload: {
+            eventId: instance.find("[data-eventid]").first().attr("data-eventid"),
+            instanceId,
+            venue: cleanText(instance.find(".c-event-instance__venue").text()),
+            statusText,
+          },
+        }));
+      } catch (error) {
+        if (!errors) throw error;
+        errors.push(`${detailUrl} "${rawTitle}" ${date} ${time}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     });
   });
 
@@ -67,16 +81,18 @@ export function parseViffPage(html: string, pageUrl = `${BASE}/whats-on/`, refer
 export async function extractViff(maxPages = 20): Promise<ExtractionBatch> {
   const showtimes: ExtractedShowtime[] = [];
   const warnings: string[] = [];
+  const errors: string[] = [];
 
   for (let page = 1; page <= maxPages; page += 1) {
     const url = new URL(page === 1 ? "/whats-on/" : `/whats-on/page/${page}/`, BASE);
     const html = await fetchText(url);
-    const parsed = parseViffPage(html, url.toString());
+    const errorsBefore = errors.length;
+    const parsed = parseViffPage(html, url.toString(), undefined, errors);
     showtimes.push(...parsed);
-    if (parsed.length === 0) warnings.push(`${url}: no showtimes parsed`);
+    if (parsed.length === 0 && errors.length === errorsBefore) warnings.push(`${url}: no showtimes parsed`);
     if (!html.includes(`/whats-on/page/${page + 1}/`)) break;
     if (page === maxPages) warnings.push(`stopped at page cap (${maxPages}); listings may be incomplete`);
   }
 
-  return { venueSlug: "viff-centre", fetchedAt: new Date().toISOString(), showtimes, warnings };
+  return { venueSlug: "viff-centre", fetchedAt: new Date().toISOString(), showtimes, warnings, errors };
 }

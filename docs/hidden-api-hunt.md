@@ -30,7 +30,7 @@ Reject analytics, ad, newsletter, CAPTCHA, and payment calls. A schedule source 
 | VIFF Centre | WordPress listings + Elevent embedded booking widget | Server-rendered What's On pages; Elevent only for availability/detail gaps | High |
 | Hollywood Theatre | Webflow CMS + Finsweet CMS pagination | Webflow listing HTML and pagination URLs | High |
 | Cinéma du Parc, Cinéma Beaubien, Cinéma du Musée | One SvelteKit site, cinemacinema.ca | `/en/schedule/__data.json?date=YYYY-MM-DD` (JSON, one day per request) | High |
-| Cinéma Moderne | WordPress calendar + TicketAcces | `/horaire/YYYY/MM/` (HTML, one month per request) | High |
+| Cinéma Moderne | WordPress schedule + TicketAcces | `/horaire/` for the days, then `admin-ajax.php` `action=filter_schedule` (HTML, one POST per day) | High |
 | Cinéma Public | WordPress calendar + TicketAcces | `/horaire/` (HTML, the whole published fortnight) | High |
 | Cinémathèque québécoise | Craft-style site behind Cloudflare + OmniWeb Ticketing | OmniWeb day page `omniwebticketing6.com/cinematheque/?schdate=YYYY-MM-DD` (`gMovieData` JSON in the page) | High |
 | Carlton Cinema (Imagine Cinemas) | WordPress + OmniWeb Ticketing | OmniWeb day page `omniwebticketing6.com/imaginecinemas/carlton/?schdate=YYYY-MM-DD` | High |
@@ -248,8 +248,8 @@ Investigated 2026-09-25 from a sandbox that can reach the sites, so these are ca
 
 ### Cinéma Moderne
 
-- `/horaire/` is a monthly calendar; `/horaire/YYYY/MM/` selects a month and a month page also shows the days of adjacent weeks, so month pages overlap. Each `.cm-Cal__day[data-day]` holds `.cm-Cal__day__event` cards with the time (`.cm-Fat`), the title and version label (`.cm-Card__title`, `.cm-Card__subtitles`: `(VOSTA)`, `(VOF + Q&A)`…), a details list (director, country, year, running time, languages, format such as `DCP - Restauration 4K`) and a TicketAcces link `representations/index.cfm?EvenementID=<film>`.
-- Tickets are sold per film on TicketAcces (the screening is chosen there), so the ticket link carries the film's event id, not a screening id; `sourceUid` is the film slug plus the start time. The year in the details becomes `releaseYear`. Fixture: `moderne-horaire.html` (three days of the October page).
+- In December 2026 the site moved from a monthly calendar (`/horaire/YYYY/MM/`, now 404) to a day-by-day schedule. `/horaire/` carries a strip of days, `.schedule__dateselector-day[data-date]`, with `empty` on days with nothing playing. Picking a day POSTs `action=filter_schedule&day=YYYY-MM-DD` to `/wp-admin/admin-ajax.php`, which answers with HTML: one `.schedule__result` per screening, with the time (`.schedule__result-time`, "Dimanche 20 décembre, 14h15"), the version label (`.schedule__result-format`: `(VOA)`, `(VOSTA · Ciné-tricot)`), a TicketAcces link `achat/index.cfm?RepresentationID=<screening>`, the title and film link (`.schedule__result-title`), the director, and details (`.schedule__result-meta`: Langue, Durée, Année, Pays). A day with nothing on answers `<p class="no-results">`.
+- `sourceUid` stays the film slug plus the start time, as under the monthly calendar, so screenings merged before the move keep their identity; the RepresentationID is kept in `sourcePayload`. The Année detail becomes `releaseYear`. Fixtures: `moderne-schedule.html` (the strip of days, trimmed) and `moderne-day.html` (December 20, 2026).
 
 ### Cinéma Public
 

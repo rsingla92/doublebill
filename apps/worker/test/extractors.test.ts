@@ -1,6 +1,7 @@
 import { DateTime } from "luxon";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { venueSlugSchema } from "../src/contracts.js";
+import { extractHollywood, findOpendateShowTime } from "../src/extractors/hollywood.js";
 import {
   parseCinemathequeFilmPage,
   parseFilmYear,
@@ -76,6 +77,16 @@ describe("The Cinematheque", () => {
     expect(showtime?.startsAt).toBe(local("2027-01-09T19:00"));
   });
 
+  it("reads the year the site prints on a screening in a later year", () => {
+    // Seen in December 2026: "January 2, 2027 (Saturday) 2:30 pm".
+    const december = DateTime.fromISO("2026-12-15", { zone: "America/Vancouver" });
+    const [withWeekday] = parseCinemathequeFilmPage(page("January 2, 2027", "Saturday"), "https://thecinematheque.ca/films/2026/day-beach", december);
+    expect(withWeekday?.startsAt).toBe(local("2027-01-02T19:00"));
+    // A wrong weekday still falls back to the date, year and all.
+    const [wrongWeekday] = parseCinemathequeFilmPage(page("February 8, 2027", "Sunday"), "https://thecinematheque.ca/films/2026/only-yesterday", december);
+    expect(wrongWeekday?.startsAt).toBe(local("2027-02-08T19:00"));
+  });
+
   it("reads Today and Tomorrow relative to the crawl date", () => {
     const [today] = parseCinemathequeFilmPage(page("Today", ""), "https://thecinematheque.ca/films/2026/downpour", reference);
     const [tomorrow] = parseCinemathequeFilmPage(page("Tomorrow", ""), "https://thecinematheque.ca/films/2026/downpour", reference);
@@ -105,6 +116,23 @@ describe("VIFF", () => {
   it("maps instances and availability independently", () => {
     const [showtime] = parseViffPage(card("Sat Sep 26", "6:10 pm"), "https://viff.org/whats-on/", DateTime.fromISO("2026-09-21", { zone: "America/Vancouver" }));
     expect(showtime).toMatchObject({ sourceUid: "55880", rawTitle: "Example Film", startsAt: "2026-09-26T18:10:00-07:00", ticketUrl: "https://viff.org/whats-on/example/book/opaque" });
+  });
+
+  it("reads a screening on sale a year ahead", () => {
+    const december = DateTime.fromISO("2026-12-15", { zone: "America/Vancouver" });
+    expect(parseViffPage(card("Sun Jul 18", "11:00 am"), "https://viff.org/whats-on/", december)[0]?.startsAt).toBe(local("2027-07-18T11:00"));
+    // A monthly series listed through the next December.
+    expect(parseViffPage(card("Sun Dec 19", "11:00 am"), "https://viff.org/whats-on/", december)[0]?.startsAt).toBe(local("2027-12-19T11:00"));
+  });
+
+  it("records an unreadable listing and keeps reading the page when asked to", () => {
+    const reference = DateTime.fromISO("2026-09-21", { zone: "America/Vancouver" });
+    const html = card("Sat Sep 26", "6:10 pm") + card("Sat Sep 26", "6:10 pm").replace("55880", "55881").replace("Sat Sep 26", "Someday");
+    expect(() => parseViffPage(html, "https://viff.org/whats-on/", reference)).toThrow(/Unable to parse/);
+    const errors: string[] = [];
+    const showtimes = parseViffPage(html, "https://viff.org/whats-on/", reference, errors);
+    expect(showtimes.map((showtime) => showtime.sourceUid)).toEqual(["55880"]);
+    expect(errors).toEqual([expect.stringMatching(/^https:\/\/viff.org\/whats-on\/example\/ "Example Film" Someday 6:10 pm: Unable to parse/)]);
   });
 
   it("rolls a January date over to the next year when the weekday only fits there", () => {
@@ -176,6 +204,61 @@ describe("Hollywood Theatre", () => {
     expect(parseHollywoodEventPage(film("<div>Friday, October 3, 2026</div><p>Doors 6:30 PM · Film starts 7:00 PM</p>"), "https://www.hollywoodtheatre.ca/events/x").showtimes[0]?.startsAt).toBe("2026-10-03T19:00:00-07:00");
     expect(parseHollywoodEventPage(film(`<time datetime="2026-10-03T21:30:00-07:00">Oct 3</time>`), "https://www.hollywoodtheatre.ca/events/x").showtimes[0]?.startsAt).toBe("2026-10-03T21:30:00-07:00");
     expect(parseHollywoodEventPage(film("<div>October 3, 2026</div><p>Doors open 6:30pm</p>"), "https://www.hollywoodtheatre.ca/events/x").warning).toMatch(/no show time \(times on page: "[^"]*Doors open 6:30pm"\)/);
+  });
+
+  it("reads a label set in its own element in front of its time", () => {
+    // Seen on the site: a double feature whose labels are bold and whose header leaves the show time blank.
+    const html = `<meta name="description" content="Christmas Double Feature at Hollywood Theatre"><h1 class="heading-events">Christmas Double Feature</h1><a href="/categories/film">Film</a><div class="heading-small">Monday, December 21, 2026</div><div class="event_times-wrapper"><div>Doors</div><div>3pm</div><div>•</div><div>Show</div><div class="w-dyn-bind-empty"></div></div><p><strong>Doors:</strong> 3:00pm</p><p><strong>Show: </strong>4:00pm</p><p><strong>Doors:</strong> 6:15pm</p><p><strong>Show: </strong>7:00pm</p>`;
+    const { showtimes, warning } = parseHollywoodEventPage(html, "https://www.hollywoodtheatre.ca/events/christmas-double-feature");
+    expect(warning).toBeUndefined();
+    expect(showtimes.map((showtime) => showtime.startsAt)).toEqual([local("2026-12-21T16:00"), local("2026-12-21T19:00")]);
+  });
+
+  it("looks the show time up on the Opendate ticket page when the page only prints the doors", () => {
+    const html = `<meta name="description" content="Dune Part Two at Hollywood Theatre"><h1 class="heading-events">Dune Part Two</h1><a href="/categories/film">Film</a><div class="heading-small">Thursday, December 17, 2026</div><div class="event_times-wrapper"><div>Doors</div><div>7:30pm</div><div class="w-condition-invisible">•</div><div class="w-condition-invisible">Show</div><div class="w-dyn-bind-empty"></div></div><a href="https://app.opendate.io/s/dune-part-one-two-430">Get Tickets</a>`;
+    const first = parseHollywoodEventPage(html, "https://www.hollywoodtheatre.ca/events/dune-part-two");
+    expect(first.showtimes).toEqual([]);
+    expect(first.warning).toMatch(/no show time/);
+    expect(first.showTimeLookup).toEqual({ ticketUrl: "https://app.opendate.io/s/dune-part-one-two-430", doors: "7:30 pm" });
+
+    const ticketPage = `<div class='series-perf-card'><h3 class='series-perf-title'>Dune Part One</h3><div class='series-perf-time'>\n4:30 PM\n<span class='series-perf-doors'>\nDoors at 4:00 PM\n</span></div></div><div class='series-perf-card'><h3 class='series-perf-title'>Dune Part Two</h3><div class='series-perf-time'>\n8:00 PM\n<span class='series-perf-doors'>\nDoors at 7:30 PM\n</span></div></div>`;
+    expect(findOpendateShowTime(ticketPage, "7:30 pm")).toBe("8:00 pm");
+    expect(findOpendateShowTime(ticketPage, "4 pm")).toBe("4:30 pm");
+    expect(findOpendateShowTime(ticketPage, "9:00 pm")).toBeUndefined();
+    // A single event's page: "Doors: 5:00 PM - Show: 6:00 PM".
+    expect(findOpendateShowTime("<h1>Tokyo Godfathers</h1><div>December 22, 2026</div><div>Doors: 5:00 PM - Show: 6:00 PM</div>", "5 pm")).toBe("6:00 pm");
+
+    const { showtimes, warning } = parseHollywoodEventPage(html, "https://www.hollywoodtheatre.ca/events/dune-part-two", undefined, { showTime: "8:00 pm" });
+    expect(warning).toBeUndefined();
+    expect(showtimes[0]).toMatchObject({ startsAt: local("2026-12-17T20:00"), sourcePayload: expect.objectContaining({ timeSource: "ticket page" }) });
+  });
+
+  describe("extractHollywood", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("fetches the ticket page only for a film page without a show time", async () => {
+      const requested: string[] = [];
+      const film = (title: string, times: string, ticket: string) => `<meta name="description" content="${title} at Hollywood Theatre"><h1 class="heading-events">${title}</h1><a href="/categories/film">Film</a><div>Thursday, December 17, 2026</div>${times}<a href="${ticket}">Get Tickets</a>`;
+      vi.stubGlobal("fetch", vi.fn(async (input: URL | string) => {
+        const url = String(input);
+        requested.push(url);
+        if (url === "https://www.hollywoodtheatre.ca/events") return new Response(`<div class="event_item-2"><a href="/events/dune-part-two">x</a></div><div class="event_item-2"><a href="/events/labelled">x</a></div>`);
+        if (url.endsWith("/events/dune-part-two")) return new Response(film("Dune Part Two", "<div>Doors</div><div>7:30pm</div><div>Show</div><div></div>", "https://app.opendate.io/s/dune-430"));
+        if (url.endsWith("/events/labelled")) return new Response(film("Labelled", "<p>Doors 6pm</p><p>SHOW: 7:00pm</p>", "https://app.opendate.io/s/labelled-1"));
+        if (url === "https://app.opendate.io/s/dune-430") return new Response("<div>Dune Part Two</div><div>8:00 PM <span>Doors at 7:30 PM</span></div>");
+        return new Response("not found", { status: 404 });
+      }));
+      const batch = await extractHollywood();
+      expect(batch.warnings).toEqual([]);
+      expect(batch.showtimes.map((showtime) => [showtime.rawTitle, showtime.startsAt])).toEqual([["Dune Part Two", local("2026-12-17T20:00")], ["Labelled", local("2026-12-17T19:00")]]);
+      expect(requested.filter((url) => url.includes("opendate"))).toEqual(["https://app.opendate.io/s/dune-430"]);
+    });
+  });
+
+  it("takes the event's own ticket link, not one from a card for another event", () => {
+    const html = `<meta name="description" content="Tokyo Godfathers at Hollywood Theatre"><h1 class="heading-events">Tokyo Godfathers</h1><a href="/categories/film">Film</a><div class="event7_card"><a href="https://app.opendate.io/e/wes-anderson-784365" class="button button-small">Get Tickets</a></div><div>Tuesday, December 22, 2026</div><div class="margin-medium"><div class="event_times-wrapper"><div>Doors</div><div>5pm</div><div>Show</div><div></div></div></div><div class="margin-small"><div class="button-group"><a href="https://app.opendate.io/e/tokyo-godfathers-753679"><div>Get Tickets</div></a></div></div>`;
+    expect(parseHollywoodEventPage(html, "https://www.hollywoodtheatre.ca/events/tokyo-godfathers").showTimeLookup).toEqual({ ticketUrl: "https://app.opendate.io/e/tokyo-godfathers-753679", doors: "5 pm" });
+    expect(parseHollywoodEventPage(html, "https://www.hollywoodtheatre.ca/events/tokyo-godfathers", undefined, { showTime: "6:00 pm" }).showtimes[0]).toMatchObject({ startsAt: local("2026-12-22T18:00"), ticketUrl: "https://app.opendate.io/e/tokyo-godfathers-753679" });
   });
 
   it("takes the start of a running time when the show label is left blank", () => {
